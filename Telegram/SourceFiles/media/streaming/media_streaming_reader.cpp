@@ -228,7 +228,21 @@ struct Reader::CacheHelper {
 	QMutex mutex;
 	base::flat_map<uint32, PartsMap> results;
 	std::vector<int> sizes;
+	base::flat_set<uint32> streamingOffsets;
+	base::flat_set<uint32> continuousOffsets;
+	base::flat_set<int> continuousProtectedSlices;
 	std::atomic<crl::semaphore*> waiting = nullptr;
+};
+
+struct Reader::ContinuousCache {
+	std::vector<bool> cachedSlices;
+	base::flat_set<uint32> requested;
+	base::flat_map<int, PartsMap> parts;
+	base::flat_set<int> openSlices;
+	base::flat_set<int> writingSlices;
+	uint32 nextOffset = 0;
+	bool sizesReady = false;
+	bool active = false;
 };
 
 Reader::CacheHelper::CacheHelper(Storage::Cache::Key baseKey)
@@ -257,9 +271,15 @@ void Reader::Slice::processCacheData(PartsMap &&data) {
 }
 
 void Reader::Slice::addPart(uint32 offset, QByteArray bytes) {
-	Expects(!parts.contains(offset));
-
-	parts.emplace(offset, std::move(bytes));
+	const auto i = parts.find(offset);
+	if (i != end(parts)) {
+		if (i->second == bytes) {
+			return;
+		}
+		i->second = std::move(bytes);
+	} else {
+		parts.emplace(offset, std::move(bytes));
+	}
 	if (flags & Flag::LoadedFromCache) {
 		flags |= Flag::ChangedSinceCache;
 	}
@@ -488,6 +508,15 @@ void Reader::Slices::processCachedSizes(const std::vector<int> &sizes) {
 		}
 	}
 	_fullInCache = (loadedCount == count);
+}
+
+void Reader::Slices::invalidateSliceForContinuousCache(int sliceNumber) {
+	Expects(sliceNumber > 0 && sliceNumber <= _data.size());
+
+	auto &slice = _data[sliceNumber - 1];
+	slice = Slice();
+	slice.flags |= Slice::Flag::FullInCache;
+	_fullInCache = checkFullInCache();
 }
 
 void Reader::Slices::checkSliceFullLoaded(int sliceNumber) {
@@ -854,18 +883,30 @@ Reader::Reader(
 : _loader(std::move(loader))
 , _cache(cache)
 , _cacheHelper(cache ? InitCacheHelper(_loader->baseCacheKey()) : nullptr)
+, _continuousCache(_cacheHelper ? std::make_unique<ContinuousCache>() : nullptr)
 , _slices(_loader->size(), _cacheHelper != nullptr) {
 	_loader->parts(
 	) | rpl::on_next([=](LoadedPart &&part) {
+		processContinuousCachePart(part);
+		auto forStreaming = !_cacheHelper || !part.valid(size());
+		if (_cacheHelper && part.valid(size())) {
+			QMutexLocker lock(&_cacheHelper->mutex);
+			forStreaming = _cacheHelper->streamingOffsets.remove(
+				uint32(part.offset));
+		}
 		if (_attachedDownloader) {
 			_partsForDownloader.fire_copy(part);
 		}
-		if (_streamingActive) {
+		if (_streamingActive && forStreaming) {
 			_loadedParts.emplace(std::move(part));
 		}
-		if (const auto waiting = _waiting.load(std::memory_order_acquire)) {
-			_waiting.store(nullptr, std::memory_order_release);
-			waiting->release();
+		if (forStreaming) {
+			const auto waiting = _waiting.exchange(
+				nullptr,
+				std::memory_order_acq_rel);
+			if (waiting) {
+				waiting->release();
+			}
 		}
 	}, _lifetime);
 
@@ -918,9 +959,14 @@ void Reader::stopStreaming(bool stillActive) {
 		_cacheHelper->waiting.store(nullptr, std::memory_order_release);
 	}
 	if (!stillActive) {
+		stopContinuousCache();
 		_streamingActive = false;
 		refreshLoaderPriority();
 		_loadingOffsets.clear();
+		if (_cacheHelper) {
+			QMutexLocker lock(&_cacheHelper->mutex);
+			_cacheHelper->streamingOffsets.clear();
+		}
 		processDownloaderRequests();
 	}
 }
@@ -1144,9 +1190,8 @@ void Reader::readFromCache(int sliceNumber) {
 	Expects(_cacheHelper != nullptr);
 	Expects(!sliceNumber || !_slices.headerModeUnknown());
 
-	if (sliceNumber == 1 && _slices.isGoodHeader()) {
-		return readFromCache(0);
-	}
+	const auto fallbackToHeader = (sliceNumber == 1)
+		&& _slices.isGoodHeader();
 	const auto size = _loader->size();
 	const auto key = _cacheHelper->key(sliceNumber);
 	const auto cache = std::weak_ptr<CacheHelper>(_cacheHelper);
@@ -1159,11 +1204,21 @@ void Reader::readFromCache(int sliceNumber) {
 			result = std::move(result),
 			sizes = std::move(sizes)
 		]() mutable{
+			if (fallbackToHeader && result.isEmpty()) {
+				crl::on_main(weak, [=] {
+					readFromCache(0);
+				});
+				return;
+			}
 			auto entry = ParseCacheEntry(
 				bytes::make_span(result),
 				sliceNumber,
 				size);
 			if (const auto strong = cache.lock()) {
+				auto continuousSizes = !sliceNumber
+					? sizes
+					: std::vector<int>();
+				auto checkOnMain = false;
 				QMutexLocker lock(&strong->mutex);
 				strong->results.emplace(sliceNumber, std::move(entry.parts));
 				if (!sliceNumber && entry.included) {
@@ -1174,8 +1229,20 @@ void Reader::readFromCache(int sliceNumber) {
 					strong->waiting.store(nullptr, std::memory_order_release);
 					waiting->release();
 				} else {
-					crl::on_main(weak, [=] {
-						checkCacheResultsForDownloader();
+					checkOnMain = true;
+				}
+				lock.unlock();
+				if (!continuousSizes.empty() || checkOnMain) {
+					crl::on_main(weak, [
+						=,
+						sizes = std::move(continuousSizes)
+					]() mutable {
+						if (!sizes.empty()) {
+							processContinuousCacheSizes(std::move(sizes));
+						}
+						if (checkOnMain) {
+							checkCacheResultsForDownloader();
+						}
 					});
 				}
 			}
@@ -1205,7 +1272,227 @@ void Reader::putToCache(SerializedSlice &&slice) {
 	Expects(_cacheHelper != nullptr);
 	Expects(slice.number >= 0);
 
+	{
+		QMutexLocker lock(&_cacheHelper->mutex);
+		if (_cacheHelper->continuousProtectedSlices.contains(slice.number)) {
+			return;
+		}
+	}
 	_cache->put(_cacheHelper->key(slice.number), std::move(slice.data));
+}
+
+void Reader::startContinuousCache() {
+	if (!_continuousCache
+		|| !Extera::VideoSeekCacheEnabled()
+		|| _continuousCacheFull.load(std::memory_order_acquire)) {
+		return;
+	}
+	_continuousCache->active = true;
+	requestContinuousCacheParts();
+}
+
+void Reader::stopContinuousCache() {
+	if (!_continuousCache) {
+		return;
+	}
+	auto &state = *_continuousCache;
+	auto requested = base::take(state.requested);
+	state.active = false;
+	state.parts.clear();
+	state.nextOffset = 0;
+	state.openSlices = state.writingSlices;
+	if (!_attachedDownloader) {
+		for (const auto offset : requested) {
+			_loader->cancel(offset);
+		}
+	}
+
+	QMutexLocker lock(&_cacheHelper->mutex);
+	_cacheHelper->continuousOffsets.clear();
+}
+
+void Reader::processContinuousCacheSizes(std::vector<int> sizes) {
+	if (!_continuousCache || _continuousCache->sizesReady) {
+		return;
+	}
+	const auto count = SlicesCount(_loader->size());
+	if (sizes.size() != count) {
+		return;
+	}
+	auto &state = *_continuousCache;
+	state.cachedSlices.resize(count);
+	{
+		QMutexLocker lock(&_cacheHelper->mutex);
+		for (auto i = 0; i != count; ++i) {
+			const auto loaded = (sizes[i]
+				== MaxSliceSize(i + 1, _loader->size()));
+			state.cachedSlices[i] = loaded;
+			if (loaded) {
+				_cacheHelper->continuousProtectedSlices.emplace(i + 1);
+			}
+		}
+	}
+	state.sizesReady = true;
+	const auto full = ranges::all_of(
+		state.cachedSlices,
+		[](bool loaded) { return loaded; });
+	_continuousCacheFull.store(full, std::memory_order_release);
+	if (!full && state.active) {
+		requestContinuousCacheParts();
+	}
+}
+
+void Reader::processContinuousCachePart(const LoadedPart &part) {
+	if (!_continuousCache) {
+		return;
+	} else if (!part.valid(size())) {
+		stopContinuousCache();
+		return;
+	}
+	auto &state = *_continuousCache;
+	const auto offset = uint32(part.offset);
+	if (!state.requested.remove(offset)) {
+		return;
+	}
+	{
+		QMutexLocker lock(&_cacheHelper->mutex);
+		_cacheHelper->continuousOffsets.remove(offset);
+	}
+	if (!state.active) {
+		return;
+	}
+
+	const auto sliceIndex = int(offset / kInSlice);
+	const auto localOffset = offset - sliceIndex * kInSlice;
+	auto &parts = state.parts[sliceIndex];
+	parts.emplace(localOffset, base::duplicate(part.bytes));
+	const auto expectedSize = MaxSliceSize(sliceIndex + 1, size());
+	const auto expectedParts = (expectedSize + kPartSize - 1) / kPartSize;
+	if (parts.size() == expectedParts) {
+		writeContinuousCacheSlice(sliceIndex);
+	}
+	requestContinuousCacheParts();
+}
+
+void Reader::requestContinuousCacheParts() {
+	if (!_continuousCache) {
+		return;
+	}
+	auto &state = *_continuousCache;
+	if (!state.active || !state.sizesReady) {
+		return;
+	}
+	const auto fileSize = size();
+	const auto limit = std::max(
+		Extera::CurrentDownloadProfile().downloaderRequests,
+		1);
+	while (state.requested.size() < limit
+		&& state.nextOffset < fileSize) {
+		const auto sliceIndex = int(state.nextOffset / kInSlice);
+		if (state.cachedSlices[sliceIndex]
+			|| state.writingSlices.contains(sliceIndex)) {
+			state.nextOffset = uint32(std::min(
+				fileSize,
+				int64(sliceIndex + 1) * kInSlice));
+			continue;
+		}
+		if (!state.openSlices.contains(sliceIndex)) {
+			if (state.openSlices.size() >= 2) {
+				break;
+			}
+			state.openSlices.emplace(sliceIndex);
+		}
+
+		const auto offset = state.nextOffset;
+		const auto next = int64(offset) + kPartSize;
+		state.nextOffset = uint32(std::min(fileSize, next));
+		if (state.requested.emplace(offset).second) {
+			{
+				QMutexLocker lock(&_cacheHelper->mutex);
+				_cacheHelper->continuousOffsets.emplace(offset);
+			}
+			_loader->load(offset);
+		}
+	}
+	if (state.nextOffset >= fileSize
+		&& state.requested.empty()
+		&& state.parts.empty()
+		&& state.writingSlices.empty()
+		&& ranges::all_of(
+			state.cachedSlices,
+			[](bool loaded) { return loaded; })) {
+		_continuousCacheFull.store(true, std::memory_order_release);
+		_cache->sync();
+	}
+}
+
+void Reader::writeContinuousCacheSlice(int sliceIndex) {
+	Expects(_continuousCache != nullptr);
+
+	auto &state = *_continuousCache;
+	auto i = state.parts.find(sliceIndex);
+	if (i == end(state.parts)) {
+		return;
+	}
+	auto parts = std::move(i->second);
+	state.parts.erase(i);
+	const auto expectedSize = MaxSliceSize(sliceIndex + 1, size());
+	auto data = QByteArray();
+	data.reserve(expectedSize);
+	auto expectedOffset = uint32();
+	for (auto &[offset, bytes] : parts) {
+		if (offset != expectedOffset || bytes.isEmpty()) {
+			stopContinuousCache();
+			return;
+		}
+		data.append(bytes);
+		expectedOffset += bytes.size();
+	}
+	if (data.size() != expectedSize) {
+		stopContinuousCache();
+		return;
+	}
+
+	state.writingSlices.emplace(sliceIndex);
+	{
+		QMutexLocker lock(&_cacheHelper->mutex);
+		_cacheHelper->continuousProtectedSlices.emplace(sliceIndex + 1);
+	}
+	const auto weak = base::make_weak(this);
+	_cache->put(
+		_cacheHelper->key(sliceIndex + 1),
+		std::move(data),
+		[=](Storage::Cache::Error error) {
+			const auto success = (error.type
+				== Storage::Cache::Error::Type::None);
+			crl::on_main(weak, [=] {
+				continuousCacheSliceWritten(sliceIndex, success);
+			});
+		});
+}
+
+void Reader::continuousCacheSliceWritten(int sliceIndex, bool success) {
+	Expects(_continuousCache != nullptr);
+
+	auto &state = *_continuousCache;
+	state.writingSlices.remove(sliceIndex);
+	state.openSlices.remove(sliceIndex);
+	if (!success) {
+		{
+			QMutexLocker lock(&_cacheHelper->mutex);
+			_cacheHelper->continuousProtectedSlices.remove(sliceIndex + 1);
+		}
+		stopContinuousCache();
+		return;
+	}
+	state.cachedSlices[sliceIndex] = true;
+	_continuousCacheSlices.emplace(sliceIndex + 1);
+	if (const auto waiting = _waiting.exchange(
+			nullptr,
+			std::memory_order_acq_rel)) {
+		waiting->release();
+	}
+	requestContinuousCacheParts();
 }
 
 int64 Reader::size() const {
@@ -1218,6 +1505,11 @@ std::optional<Error> Reader::streamingError() const {
 
 void Reader::headerDone() {
 	_slices.headerDone(false);
+	crl::on_main(base::make_weak(this), [=] {
+		if (_streamingActive) {
+			startContinuousCache();
+		}
+	});
 }
 
 int Reader::headerSize() const {
@@ -1225,7 +1517,8 @@ int Reader::headerSize() const {
 }
 
 bool Reader::fullInCache() const {
-	return _slices.fullInCache();
+	return _continuousCacheFull.load(std::memory_order_acquire)
+		|| _slices.fullInCache();
 }
 
 Reader::FillState Reader::fill(
@@ -1311,7 +1604,13 @@ void Reader::cancelLoadInRange(uint32 from, uint32 till) {
 	Expects(from < till);
 
 	for (const auto offset : _loadingOffsets.takeInRange(from, till)) {
-		if (!_downloaderOffsetsRequested.contains(offset)) {
+		auto continuous = false;
+		if (_cacheHelper) {
+			QMutexLocker lock(&_cacheHelper->mutex);
+			_cacheHelper->streamingOffsets.remove(offset);
+			continuous = _cacheHelper->continuousOffsets.contains(offset);
+		}
+		if (!_downloaderOffsetsRequested.contains(offset) && !continuous) {
 			_loader->cancel(offset);
 		}
 	}
@@ -1381,14 +1680,27 @@ bool Reader::processLoadedParts() {
 	return !loaded.empty();
 }
 
+bool Reader::processContinuousCacheSlices() {
+	auto slices = _continuousCacheSlices.take();
+	for (const auto sliceNumber : slices) {
+		_slices.invalidateSliceForContinuousCache(sliceNumber);
+	}
+	return !slices.empty();
+}
+
 bool Reader::checkForSomethingMoreReceived() {
 	const auto result1 = processCacheResults();
-	const auto result2 = processLoadedParts();
-	return result1 || result2;
+	const auto result2 = processContinuousCacheSlices();
+	const auto result3 = processLoadedParts();
+	return result1 || result2 || result3;
 }
 
 void Reader::loadAtOffset(uint32 offset) {
 	if (_loadingOffsets.add(offset)) {
+		if (_cacheHelper) {
+			QMutexLocker lock(&_cacheHelper->mutex);
+			_cacheHelper->streamingOffsets.emplace(offset);
+		}
 		_loader->load(offset);
 	}
 }
@@ -1407,6 +1719,9 @@ void Reader::finalizeCache() {
 }
 
 Reader::~Reader() {
+	invalidate_weak_ptrs(this);
+	_lifetime.destroy();
+	stopContinuousCache();
 	finalizeCache();
 }
 

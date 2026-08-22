@@ -87,6 +87,7 @@ private:
 	static constexpr auto kLoadFromRemoteMax = 64;
 
 	struct CacheHelper;
+	struct ContinuousCache;
 
 	// FileSize: Right now any file size fits 32 bit.
 
@@ -163,6 +164,7 @@ private:
 
 		void processCacheResult(int sliceNumber, PartsMap &&result);
 		void processCachedSizes(const std::vector<int> &sizes);
+		void invalidateSliceForContinuousCache(int sliceNumber);
 		void processPart(uint32 offset, QByteArray &&bytes);
 
 		[[nodiscard]] FillResult fill(uint32 offset, bytes::span buffer);
@@ -212,6 +214,14 @@ private:
 	[[nodiscard]] bool readFromCacheForDownloader(int sliceNumber);
 	bool processCacheResults();
 	void putToCache(SerializedSlice &&data);
+	void startContinuousCache();
+	void stopContinuousCache();
+	void processContinuousCacheSizes(std::vector<int> sizes);
+	void processContinuousCachePart(const LoadedPart &part);
+	void requestContinuousCacheParts();
+	void writeContinuousCacheSlice(int sliceIndex);
+	void continuousCacheSliceWritten(int sliceIndex, bool success);
+	bool processContinuousCacheSlices();
 
 	void cancelLoadInRange(uint32 from, uint32 till);
 	void loadAtOffset(uint32 offset);
@@ -244,8 +254,11 @@ private:
 
 	// shared_ptr is used to be able to have weak_ptr.
 	const std::shared_ptr<CacheHelper> _cacheHelper;
+	const std::unique_ptr<ContinuousCache> _continuousCache;
+	std::atomic<bool> _continuousCacheFull = false;
 
 	base::thread_safe_queue<LoadedPart, std::vector> _loadedParts;
+	base::thread_safe_queue<int, std::vector> _continuousCacheSlices;
 	std::atomic<crl::semaphore*> _waiting = nullptr;
 	std::atomic<crl::semaphore*> _sleeping = nullptr;
 	std::atomic<bool> _stopStreamingAsync = false;

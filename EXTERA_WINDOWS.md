@@ -11,8 +11,8 @@ Open `Settings > Advanced > Network acceleration`.
 - Download acceleration enables the fast profile.
 - Extreme download acceleration selects the ultra profile.
 - Upload acceleration forces 512 KB upload parts.
-- Cache video around the playback position keeps a larger forward window in
-  Telegram Desktop's persistent big-file cache.
+- Cache video around the playback position continuously downloads an opened
+  video into Telegram Desktop's persistent big-file cache until it is complete.
 
 The defaults enable all four options. Changes are stored in Telegram Desktop's
 generic preferences and do not require recompilation.
@@ -29,10 +29,16 @@ Telegram Desktop uses 128 KB MTProto parts. The total request windows match the
 effective ExteraGram fast and ultra windows while remaining compatible with the
 desktop streaming cache.
 
-When playback requests a new offset, the existing reader resets request
-priorities so the new progress-bar position is scheduled first. Downloaded
-slices are written to the existing persistent cache and can be reused when the
-user seeks back.
+When playback requests a new offset, the reader resets request priorities so
+the new progress-bar position is scheduled first. In parallel, the continuous
+cacher keeps the selected profile's request window full until the whole video
+is cached. It holds at most two 8 MB slices at a time, writes completed slices
+to disk, and reads those slices first on later progress-bar seeks. Pausing keeps
+the cache job active; closing the stream stops outstanding cache requests.
+
+The complete-video cache is limited by Telegram Desktop's configured media
+cache size. Set that limit above the size of videos that must remain fully
+seekable offline.
 
 ## Verification without compiling
 
@@ -44,8 +50,9 @@ python tools/extera_verify.py --json
 ```
 
 The verifier checks that the production source is wired to runtime profiles,
-that upload boost uses 512 KB parts, that video prefetch and persistent caching
-remain connected, and that a repeated seek reuses the simulated cache.
+that upload boost uses 512 KB parts, that persistent continuous caching remains
+connected, and that a simulated 768 MB long video is cached completely while
+staying within the two-slice memory and 32-request bounds.
 
 ## Full build
 

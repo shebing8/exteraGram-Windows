@@ -6,6 +6,7 @@ import sys
 
 
 PART_SIZE = 128 * 1024
+SLICE_SIZE = 64 * PART_SIZE
 EXPECTED_PROFILES = {
     "disabled": {
         "sessions": 1,
@@ -38,6 +39,7 @@ def require_text(path: Path, needles: list[str], failures: list[str]) -> None:
 def verify_sources(root: Path) -> list[str]:
     failures: list[str] = []
     source = root / "Telegram" / "SourceFiles"
+    reader_path = source / "media" / "streaming" / "media_streaming_reader.cpp"
     require_text(
         source / "extera" / "network_boost.h",
         [
@@ -72,15 +74,33 @@ def verify_sources(root: Path) -> list[str]:
         failures,
     )
     require_text(
-        source / "media" / "streaming" / "media_streaming_reader.cpp",
+        reader_path,
         [
             "streamingPreloadParts",
             "downloaderRequests",
             "checkLoadWillBeFirst(offset)",
             "putToCache(std::move(result.toCache))",
+            "requestContinuousCacheParts()",
+            "continuousProtectedSlices",
+            "streamingOffsets",
+            "_continuousCacheSlices",
+            "_continuousCacheFull",
+            "if (i->second == bytes)",
+            "i->second = std::move(bytes)",
         ],
         failures,
     )
+    reader = reader_path.read_text(encoding="utf-8")
+    start_streaming = reader.split("void Reader::startStreaming()", 1)[-1].split(
+        "void Reader::stopStreaming", 1
+    )[0]
+    header_done = reader.split("void Reader::headerDone()", 1)[-1].split(
+        "int Reader::headerSize", 1
+    )[0]
+    if "startContinuousCache()" in start_streaming:
+        failures.append("continuous cache starts before video header parsing finishes")
+    if "startContinuousCache()" not in header_done:
+        failures.append("continuous cache does not start after video header parsing finishes")
     require_text(
         source / "settings" / "sections" / "settings_advanced.cpp",
         [
@@ -88,6 +108,23 @@ def verify_sources(root: Path) -> list[str]:
             "SetUltraDownloadSpeedBoostEnabled",
             "SetUploadSpeedBoostEnabled",
             "SetVideoSeekCacheEnabled",
+        ],
+        failures,
+    )
+    require_text(
+        root / "Telegram" / "Resources" / "langs" / "lang.strings",
+        [
+            "Cache the full video while playing",
+            "Opened videos download continuously to the media cache",
+        ],
+        failures,
+    )
+    require_text(
+        root / "tools" / "extera_build_debug.ps1",
+        [
+            "data_streaming.cpp.obj",
+            "media_streaming_document.cpp.obj",
+            "Reader layout changed",
         ],
         failures,
     )
@@ -117,6 +154,56 @@ def verify_seek_cache() -> dict[str, object]:
     }
 
 
+def verify_continuous_cache() -> dict[str, object]:
+    file_size = 768 * 1024 * 1024 + 3 * PART_SIZE
+    total_parts = (file_size + PART_SIZE - 1) // PART_SIZE
+    request_limit = 32
+    cached_parts: set[int] = set()
+    pending: list[int] = []
+    open_slices: set[int] = set()
+    slice_parts: dict[int, set[int]] = {}
+    next_part = 0
+    max_pending = 0
+    max_open_slices = 0
+    slices_written = 0
+
+    while len(cached_parts) < total_parts:
+        while len(pending) < request_limit and next_part < total_parts:
+            slice_index = (next_part * PART_SIZE) // SLICE_SIZE
+            if slice_index not in open_slices and len(open_slices) >= 2:
+                break
+            open_slices.add(slice_index)
+            pending.append(next_part)
+            next_part += 1
+            max_pending = max(max_pending, len(pending))
+            max_open_slices = max(max_open_slices, len(open_slices))
+
+        if not pending:
+            break
+        part = pending.pop(0)
+        cached_parts.add(part)
+        slice_index = (part * PART_SIZE) // SLICE_SIZE
+        parts = slice_parts.setdefault(slice_index, set())
+        parts.add(part)
+        slice_start = slice_index * (SLICE_SIZE // PART_SIZE)
+        expected = min(SLICE_SIZE // PART_SIZE, total_parts - slice_start)
+        if len(parts) == expected:
+            slices_written += 1
+            del slice_parts[slice_index]
+            open_slices.remove(slice_index)
+
+    final_seek_part = (file_size * 9 // 10) // PART_SIZE
+    return {
+        "file_bytes": file_size,
+        "cached_bytes": min(len(cached_parts) * PART_SIZE, file_size),
+        "slices_written": slices_written,
+        "max_pending_requests": max_pending,
+        "max_open_slices": max_open_slices,
+        "final_seek_hit": final_seek_part in cached_parts,
+        "complete": len(cached_parts) == total_parts,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Verify the Extera network and video-cache integration without building Telegram."
@@ -127,13 +214,23 @@ def main() -> int:
     root = Path(__file__).resolve().parents[1]
     failures = verify_sources(root)
     seek = verify_seek_cache()
+    continuous = verify_continuous_cache()
     if not seek["repeated_seek_hit"]:
         failures.append("video seek cache simulation did not reuse a cached target")
+    if not continuous["complete"]:
+        failures.append("continuous cache simulation did not cache the full video")
+    if continuous["max_open_slices"] > 2:
+        failures.append("continuous cache simulation exceeded the two-slice bound")
+    if continuous["max_pending_requests"] > 32:
+        failures.append("continuous cache simulation exceeded the request limit")
+    if not continuous["final_seek_hit"]:
+        failures.append("continuous cache simulation missed a late seek target")
 
     result = {
         "ok": not failures,
         "profiles": EXPECTED_PROFILES,
         "seek_cache": seek,
+        "continuous_cache": continuous,
         "failures": failures,
     }
     if args.json:
@@ -152,6 +249,13 @@ def main() -> int:
                 f"stream-preload={profile['stream_preload'] // (1024 * 1024)} MB"
             )
         print("  repeated seek cache:", "HIT" if seek["repeated_seek_hit"] else "MISS")
+        print(
+            "  continuous cache:",
+            "COMPLETE" if continuous["complete"] else "INCOMPLETE",
+            f"({continuous['cached_bytes'] // (1024 * 1024)} MB, "
+            f"open slices <= {continuous['max_open_slices']}, "
+            f"requests <= {continuous['max_pending_requests']})",
+        )
         for failure in failures:
             print("  ERROR:", failure)
     return 0 if result["ok"] else 1

@@ -57,6 +57,30 @@ if (-not (Test-Path -LiteralPath (Join-Path $pythonPath 'python.exe') -PathType 
     throw "Python 3.10 was not found: $pythonPath"
 }
 
+# The localized MSVC /showIncludes output can miss this private-layout dependency.
+# Both files instantiate make_shared<Media::Streaming::Reader>, so force only those
+# translation units to rebuild when the Reader header is newer than their objects.
+if (-not $ConfigureOnly) {
+    $readerHeader = Get-Item -LiteralPath (Join-Path $telegramPath 'SourceFiles\media\streaming\media_streaming_reader.h')
+    $readerAllocations = @(
+        @{
+            Source = Join-Path $telegramPath 'SourceFiles\data\data_streaming.cpp'
+            Object = Join-Path $buildPath 'Telegram\CMakeFiles\Telegram.dir\Debug\SourceFiles\data\data_streaming.cpp.obj'
+        },
+        @{
+            Source = Join-Path $telegramPath 'SourceFiles\media\streaming\media_streaming_document.cpp'
+            Object = Join-Path $buildPath 'Telegram\CMakeFiles\Telegram.dir\Debug\SourceFiles\media\streaming\media_streaming_document.cpp.obj'
+        }
+    )
+    foreach ($allocation in $readerAllocations) {
+        if ((Test-Path -LiteralPath $allocation.Object -PathType Leaf) -and
+                ($readerHeader.LastWriteTimeUtc -gt (Get-Item -LiteralPath $allocation.Object).LastWriteTimeUtc)) {
+            [IO.File]::SetLastWriteTimeUtc($allocation.Source, [DateTime]::UtcNow)
+            Write-Host "Reader layout changed; scheduling a focused rebuild of $([IO.Path]::GetFileName($allocation.Source))."
+        }
+    }
+}
+
 $commands = @(
     "call `"$vsDevCmd`" -arch=amd64 -host_arch=amd64 -vcvars_ver=14.44",
     'if errorlevel 1 exit /b 1',
