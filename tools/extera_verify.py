@@ -33,6 +33,7 @@ EXPECTED_UPLOAD_PROFILE = {
     "window_per_session": 2 * 1024 * 1024,
     "total_in_flight": 16 * 1024 * 1024,
     "refill_interval_ms": 25,
+    "startup": "confirmed_progressive",
 }
 
 
@@ -74,11 +75,17 @@ def verify_sources(root: Path) -> list[str]:
             "setPartSize(kDocumentUploadPartSize4)",
             "kBoostedMaxUploadPerSession = 2 * 1024 * 1024",
             "kBoostedUploadRequestInterval = crl::time(25)",
-            "Extera::UploadSpeedBoostEnabled()\n\t\t\t|| (count == int(_dcIndicesWithFastRequests.size()))",
-            "slowish && !Extera::UploadSpeedBoostEnabled()",
+            "count == int(_dcIndicesWithFastRequests.size())",
+            "Uploader: Boost session %1 of %2 is ready.",
+            "if (Extera::UploadSpeedBoostEnabled())",
         ],
         failures,
     )
+    upload_source = (source / "storage" / "file_upload.cpp").read_text(
+        encoding="utf-8"
+    )
+    if "&& (Extera::UploadSpeedBoostEnabled()" in upload_source:
+        failures.append("upload boost still opens all sessions before confirmation")
     require_text(
         source / "media" / "streaming" / "media_streaming_reader.h",
         ["kLoadFromRemoteMax = 64"],
@@ -265,7 +272,8 @@ def main() -> int:
         print(
             "  upload   in-flight="
             f"{upload['total_in_flight'] // (1024 * 1024)} MB "
-            f"sessions={upload['sessions']} refill={upload['refill_interval_ms']} ms"
+            f"sessions={upload['sessions']} refill={upload['refill_interval_ms']} ms "
+            "ramp=confirmed-progressive"
         )
         print("  repeated seek cache:", "HIT" if seek["repeated_seek_hit"] else "MISS")
         print(

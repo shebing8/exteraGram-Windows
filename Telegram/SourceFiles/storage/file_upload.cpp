@@ -486,8 +486,7 @@ QByteArray Uploader::readDocPart(not_null<Entry*> entry) {
 bool Uploader::canAddDcIndex() const {
 	const auto count = int(_sentPerDcIndex.size());
 	return (count < kMaxSessionsCount)
-		&& (Extera::UploadSpeedBoostEnabled()
-			|| (count == int(_dcIndicesWithFastRequests.size())));
+		&& (count == int(_dcIndicesWithFastRequests.size()));
 }
 
 std::optional<uchar> Uploader::chooseDcIndexForNextRequest(
@@ -787,10 +786,20 @@ void Uploader::partLoaded(const MTPBool &result, mtpRequestId requestId) {
 	const auto fast = (duration < kFastRequestThreshold);
 	const auto slowish = !fast;
 	const auto slow = (duration >= kSlowRequestThreshold);
+	const auto confirmsSession = request.sent > _latestDcIndexAdded
+		&& (request.queued + bytes >= kAcceptAsFastIfTotalAtLeast);
 
-	// Boost mode deliberately keeps all eight upload sessions alive. The normal
-	// mode retains Telegram Desktop's latency-based session adaptation.
-	if (slowish && !Extera::UploadSpeedBoostEnabled()) {
+	if (Extera::UploadSpeedBoostEnabled()) {
+		// Grow only after every active session has delivered data since the last
+		// addition. This avoids opening eight unauthorised upload connections at
+		// once while still accepting high-latency links as healthy.
+		if (confirmsSession
+			&& _dcIndicesWithFastRequests.emplace(request.dcIndex).second) {
+			DEBUG_LOG(("Uploader: Boost session %1 of %2 is ready."
+				).arg(request.dcIndex
+				).arg(_sentPerDcIndex.size()));
+		}
+	} else if (slowish) {
 		_dcIndicesWithFastRequests.clear();
 		if (slow) {
 			const auto elapsed = (now - _latestDcIndexRemoved);
@@ -805,9 +814,7 @@ void Uploader::partLoaded(const MTPBool &result, mtpRequestId requestId) {
 		} else {
 			DEBUG_LOG(("Uploader: Slow-ish request, clear fast records."));
 		}
-	} else if (!Extera::UploadSpeedBoostEnabled()
-		&& request.sent > _latestDcIndexAdded
-		&& (request.queued + bytes >= kAcceptAsFastIfTotalAtLeast)) {
+	} else if (confirmsSession) {
 		if (_dcIndicesWithFastRequests.emplace(request.dcIndex).second) {
 			DEBUG_LOG(("Uploader: Mark %1 of %2 as fast."
 				).arg(request.dcIndex

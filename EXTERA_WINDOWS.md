@@ -10,8 +10,9 @@ Open `Settings > Advanced > Network acceleration`.
 
 - Download acceleration enables the fast profile.
 - Extreme download acceleration selects the ultra profile.
-- Upload acceleration uses 512 KB parts, immediately opens up to eight upload
-  sessions, and keeps up to 16 MB in flight with a 25 ms refill cadence.
+- Upload acceleration uses 512 KB parts, progressively opens up to eight upload
+  sessions after confirmed data delivery, and keeps up to 16 MB in flight with
+  a 25 ms refill cadence.
 - Cache video around the playback position continuously downloads an opened
   video into Telegram Desktop's persistent big-file cache until it is complete.
 
@@ -26,9 +27,13 @@ generic preferences and do not require recompilation.
 | Fast | 2 | 2 MB | 4 MB | 4 MB |
 | Ultra | 8 | 2 MB | 16 MB | 8 MB |
 
-The accelerated upload profile likewise uses 8 sessions with a 2 MB window per
-session (16 MB total). Disabling upload acceleration restores Telegram
-Desktop's original 1 MB per-session window and latency-based session ramp-up.
+The accelerated upload profile likewise uses up to 8 sessions with a 2 MB
+window per session (16 MB total). It starts with one session and adds another
+only after every active session has delivered data, preventing new connection
+authorisation from blocking the whole upload. Unlike the original adaptive
+logic, high latency alone does not prevent acceleration. Disabling upload
+acceleration restores Telegram Desktop's original 1 MB per-session window and
+latency-based session ramp-up.
 
 Telegram Desktop uses 128 KB MTProto parts. The total request windows match the
 effective ExteraGram fast and ultra windows while remaining compatible with the
