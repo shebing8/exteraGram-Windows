@@ -1,0 +1,116 @@
+param(
+    [string]$CredentialsHtml = '',
+    [switch]$ConfigureOnly,
+    [switch]$SkipConfigure
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+if ($ConfigureOnly -and $SkipConfigure) {
+    throw 'ConfigureOnly and SkipConfigure cannot be used together.'
+}
+if ($CredentialsHtml) {
+    if (-not (Test-Path -LiteralPath $CredentialsHtml -PathType Leaf)) {
+        throw "Credentials HTML was not found: $CredentialsHtml"
+    }
+} else {
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $credentialFiles = @(
+        Get-ChildItem -LiteralPath $desktop -Filter '*.htm' -File |
+            Where-Object {
+                $text = [IO.File]::ReadAllText($_.FullName)
+                [regex]::IsMatch($text, '(?is)api_id.{0,500}?[0-9]{5,12}') -and
+                    [regex]::IsMatch($text, '(?is)api_hash.{0,500}?[a-fA-F0-9]{32}')
+            }
+    )
+    if ($credentialFiles.Count -ne 1) {
+        throw 'Could not identify exactly one credentials HTML file on the Desktop.'
+    }
+    $CredentialsHtml = $credentialFiles[0].FullName
+}
+
+$source = [IO.File]::ReadAllText($CredentialsHtml)
+$apiIds = @(
+    [regex]::Matches($source, '(?is)api_id.{0,500}?([0-9]{5,12})') |
+        ForEach-Object { $_.Groups[1].Value } |
+        Select-Object -Unique
+)
+$apiHashes = @(
+    [regex]::Matches($source, '(?is)api_hash.{0,500}?([a-fA-F0-9]{32})') |
+        ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() } |
+        Select-Object -Unique
+)
+if (($apiIds.Count -ne 1) -or ($apiHashes.Count -ne 1)) {
+    throw 'Could not find exactly one valid api_id and api_hash in the HTML file.'
+}
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$telegramPath = Join-Path $repoRoot 'Telegram'
+$buildPath = Join-Path $repoRoot 'out'
+$vsDevCmd = 'D:\VS2026BuildTools\Common7\Tools\VsDevCmd.bat'
+$pythonPath = 'C:\Users\33176\AppData\Local\Programs\Python\Python310'
+if (-not (Test-Path -LiteralPath $vsDevCmd -PathType Leaf)) {
+    throw "Visual Studio developer environment was not found: $vsDevCmd"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $pythonPath 'python.exe') -PathType Leaf)) {
+    throw "Python 3.10 was not found: $pythonPath"
+}
+
+$commands = @(
+    "call `"$vsDevCmd`" -arch=amd64 -host_arch=amd64 -vcvars_ver=14.44",
+    'if errorlevel 1 exit /b 1',
+    'set "Platform=x64"',
+    "set `"PATH=$pythonPath;%PATH%`""
+)
+if (-not $SkipConfigure) {
+    $commands += "cd /d `"$telegramPath`""
+    $commands += 'call configure.bat force "-GNinja Multi-Config" -DTDESKTOP_API_ID=%TDESKTOP_API_ID% -DTDESKTOP_API_HASH=%TDESKTOP_API_HASH%'
+    $commands += 'if errorlevel 1 exit /b 1'
+}
+if (-not $ConfigureOnly) {
+    $commands += "cmake --build `"$buildPath`" --config Debug --target Telegram"
+    $commands += 'if errorlevel 1 exit /b 1'
+}
+
+Write-Host 'Credentials validated. Values are intentionally hidden.'
+if ($ConfigureOnly) {
+    Write-Host 'Configuring the 64-bit Debug-capable build tree...'
+} elseif ($SkipConfigure) {
+    Write-Host 'Running an incremental Telegram Debug build...'
+} else {
+    Write-Host 'Configuring, then building Telegram Debug...'
+}
+
+$commandFile = Join-Path ([IO.Path]::GetTempPath()) ("extera-build-{0}.cmd" -f [guid]::NewGuid())
+$exitCode = 1
+$env:TDESKTOP_API_ID = $apiIds[0]
+$env:TDESKTOP_API_HASH = $apiHashes[0]
+try {
+    [IO.File]::WriteAllLines(
+        $commandFile,
+        @('@echo off') + $commands,
+        [Text.Encoding]::ASCII)
+    & $env:ComSpec /d /c $commandFile
+    $exitCode = $LASTEXITCODE
+} finally {
+    Remove-Item -LiteralPath Env:TDESKTOP_API_ID -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath Env:TDESKTOP_API_HASH -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $commandFile -Force -ErrorAction SilentlyContinue
+}
+if ($exitCode -ne 0) {
+    throw "Debug build command failed with exit code $exitCode."
+}
+if ((-not $SkipConfigure) -and
+        (-not (Test-Path -LiteralPath (Join-Path $buildPath 'CMakeCache.txt') -PathType Leaf))) {
+    throw 'Configure command returned success but did not generate CMakeCache.txt.'
+}
+
+if (-not $ConfigureOnly) {
+    $exePath = Join-Path $buildPath 'Debug\Telegram.exe'
+    if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+        throw "Build completed but Telegram.exe was not found: $exePath"
+    }
+    $exe = Get-Item -LiteralPath $exePath
+    Write-Host "Debug executable ready: $($exe.FullName) ($($exe.Length) bytes)"
+}
