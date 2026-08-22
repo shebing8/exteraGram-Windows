@@ -29,8 +29,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Storage {
 namespace {
 
-// max 1mb uploaded at the same time in each session
-constexpr auto kMaxUploadPerSession = 1024 * 1024;
+// The regular uploader keeps a conservative 1 MB window per session. Extera's
+// upload boost uses four 512 KB requests per session, matching the 16 MB total
+// in-flight window of the ultra download profile without retaining file data.
+constexpr auto kDefaultMaxUploadPerSession = 1024 * 1024;
+constexpr auto kBoostedMaxUploadPerSession = 2 * 1024 * 1024;
 
 constexpr auto kDocumentMaxPartsCountDefault = 4000;
 
@@ -49,8 +52,10 @@ constexpr auto kDocumentUploadPartSize3 = 256 * 1024;
 // 512kb for large document ( <= 1500mb )
 constexpr auto kDocumentUploadPartSize4 = 512 * 1024;
 
-// One part each half second, if not uploaded faster.
-constexpr auto kUploadRequestInterval = crl::time(250);
+// Refill the boosted request window quickly; keep the upstream cadence when
+// upload acceleration is disabled.
+constexpr auto kDefaultUploadRequestInterval = crl::time(250);
+constexpr auto kBoostedUploadRequestInterval = crl::time(25);
 
 // How much time without upload causes additional session kill.
 constexpr auto kKillSessionTimeout = 15 * crl::time(1000);
@@ -65,6 +70,18 @@ constexpr auto kSlowRequestThreshold = 8 * crl::time(1000);
 // Request is 'fast' if it was done in less than 1s and
 // (it-s size + queued before size) >= 512kb.
 constexpr auto kAcceptAsFastIfTotalAtLeast = 512 * 1024;
+
+[[nodiscard]] int MaxUploadPerSession() {
+	return Extera::UploadSpeedBoostEnabled()
+		? kBoostedMaxUploadPerSession
+		: kDefaultMaxUploadPerSession;
+}
+
+[[nodiscard]] crl::time UploadRequestInterval() {
+	return Extera::UploadSpeedBoostEnabled()
+		? kBoostedUploadRequestInterval
+		: kDefaultUploadRequestInterval;
+}
 
 [[nodiscard]] const char *ThumbnailFormat(const QString &mime) {
 	return Core::IsMimeSticker(mime) ? "WEBP" : "JPG";
@@ -469,7 +486,8 @@ QByteArray Uploader::readDocPart(not_null<Entry*> entry) {
 bool Uploader::canAddDcIndex() const {
 	const auto count = int(_sentPerDcIndex.size());
 	return (count < kMaxSessionsCount)
-		&& (count == int(_dcIndicesWithFastRequests.size()));
+		&& (Extera::UploadSpeedBoostEnabled()
+			|| (count == int(_dcIndicesWithFastRequests.size())));
 }
 
 std::optional<uchar> Uploader::chooseDcIndexForNextRequest(
@@ -578,7 +596,7 @@ auto Uploader::sendDocPart(not_null<Entry*> entry, uchar dcIndex)
 	const auto itemId = entry->itemId;
 	const auto alreadySent = _sentPerDcIndex[dcIndex];
 	const auto willProbablyBeSent = entry->docPartSize;
-	if (alreadySent + willProbablyBeSent > kMaxUploadPerSession) {
+	if (alreadySent + willProbablyBeSent > MaxUploadPerSession()) {
 		return SendResult::DcIndexFull;
 	}
 
@@ -624,7 +642,7 @@ auto Uploader::sendSlicedPart(not_null<Entry*> entry, uchar dcIndex)
 	const auto itemId = entry->itemId;
 	const auto alreadySent = _sentPerDcIndex[dcIndex];
 	const auto willBeSent = entry->parts->at(entry->partsSent).size();
-	if (alreadySent + willBeSent >= kMaxUploadPerSession) {
+	if (alreadySent + willBeSent >= MaxUploadPerSession()) {
 		return SendResult::DcIndexFull;
 	}
 
@@ -684,7 +702,7 @@ void Uploader::maybeSend() {
 	if (usedDcIndices.empty()) {
 		_nextTimer.cancel();
 	} else {
-		_nextTimer.callOnce(kUploadRequestInterval);
+		_nextTimer.callOnce(UploadRequestInterval());
 	}
 }
 
@@ -770,7 +788,9 @@ void Uploader::partLoaded(const MTPBool &result, mtpRequestId requestId) {
 	const auto slowish = !fast;
 	const auto slow = (duration >= kSlowRequestThreshold);
 
-	if (slowish) {
+	// Boost mode deliberately keeps all eight upload sessions alive. The normal
+	// mode retains Telegram Desktop's latency-based session adaptation.
+	if (slowish && !Extera::UploadSpeedBoostEnabled()) {
 		_dcIndicesWithFastRequests.clear();
 		if (slow) {
 			const auto elapsed = (now - _latestDcIndexRemoved);
@@ -785,7 +805,8 @@ void Uploader::partLoaded(const MTPBool &result, mtpRequestId requestId) {
 		} else {
 			DEBUG_LOG(("Uploader: Slow-ish request, clear fast records."));
 		}
-	} else if (request.sent > _latestDcIndexAdded
+	} else if (!Extera::UploadSpeedBoostEnabled()
+		&& request.sent > _latestDcIndexAdded
 		&& (request.queued + bytes >= kAcceptAsFastIfTotalAtLeast)) {
 		if (_dcIndicesWithFastRequests.emplace(request.dcIndex).second) {
 			DEBUG_LOG(("Uploader: Mark %1 of %2 as fast."

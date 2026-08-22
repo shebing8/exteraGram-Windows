@@ -83,18 +83,18 @@ if (-not $ConfigureOnly) {
 
 $commands = @(
     "call `"$vsDevCmd`" -arch=amd64 -host_arch=amd64 -vcvars_ver=14.44",
-    'if errorlevel 1 exit /b 1',
+    'if not "%errorlevel%"=="0" exit /b 1',
     'set "Platform=x64"',
     "set `"PATH=$pythonPath;%PATH%`""
 )
 if (-not $SkipConfigure) {
     $commands += "cd /d `"$telegramPath`""
     $commands += 'call configure.bat force "-GNinja Multi-Config" -DTDESKTOP_API_ID=%TDESKTOP_API_ID% -DTDESKTOP_API_HASH=%TDESKTOP_API_HASH%'
-    $commands += 'if errorlevel 1 exit /b 1'
+    $commands += 'if not "%errorlevel%"=="0" exit /b 1'
 }
 if (-not $ConfigureOnly) {
     $commands += "cmake --build `"$buildPath`" --config Debug --target Telegram"
-    $commands += 'if errorlevel 1 exit /b 1'
+    $commands += 'if not "%errorlevel%"=="0" exit /b 1'
 }
 
 Write-Host 'Credentials validated. Values are intentionally hidden.'

@@ -27,6 +27,13 @@ EXPECTED_PROFILES = {
         "stream_preload": 64 * PART_SIZE,
     },
 }
+EXPECTED_UPLOAD_PROFILE = {
+    "part_size": 512 * 1024,
+    "sessions": 8,
+    "window_per_session": 2 * 1024 * 1024,
+    "total_in_flight": 16 * 1024 * 1024,
+    "refill_interval_ms": 25,
+}
 
 
 def require_text(path: Path, needles: list[str], failures: list[str]) -> None:
@@ -65,6 +72,10 @@ def verify_sources(root: Path) -> list[str]:
         [
             "Extera::UploadSpeedBoostEnabled()",
             "setPartSize(kDocumentUploadPartSize4)",
+            "kBoostedMaxUploadPerSession = 2 * 1024 * 1024",
+            "kBoostedUploadRequestInterval = crl::time(25)",
+            "Extera::UploadSpeedBoostEnabled()\n\t\t\t|| (count == int(_dcIndicesWithFastRequests.size()))",
+            "slowish && !Extera::UploadSpeedBoostEnabled()",
         ],
         failures,
     )
@@ -125,6 +136,7 @@ def verify_sources(root: Path) -> list[str]:
             "data_streaming.cpp.obj",
             "media_streaming_document.cpp.obj",
             "Reader layout changed",
+            "if not \"%errorlevel%\"==\"0\" exit /b 1",
         ],
         failures,
     )
@@ -229,6 +241,7 @@ def main() -> int:
     result = {
         "ok": not failures,
         "profiles": EXPECTED_PROFILES,
+        "upload_profile": EXPECTED_UPLOAD_PROFILE,
         "seek_cache": seek,
         "continuous_cache": continuous,
         "failures": failures,
@@ -248,6 +261,12 @@ def main() -> int:
                 f"  {name:8} in-flight={in_flight_text} "
                 f"stream-preload={profile['stream_preload'] // (1024 * 1024)} MB"
             )
+        upload = EXPECTED_UPLOAD_PROFILE
+        print(
+            "  upload   in-flight="
+            f"{upload['total_in_flight'] // (1024 * 1024)} MB "
+            f"sessions={upload['sessions']} refill={upload['refill_interval_ms']} ms"
+        )
         print("  repeated seek cache:", "HIT" if seek["repeated_seek_hit"] else "MISS")
         print(
             "  continuous cache:",
