@@ -866,6 +866,8 @@ PRIVATE
     editor/scene/scene_item_sticker.h
     extera/network_boost.cpp
     extera/network_boost.h
+    extera/media_viewer_settings.cpp
+    extera/media_viewer_settings.h
     export/export_manager.cpp
     export/export_manager.h
     export/view/export_view_content.cpp

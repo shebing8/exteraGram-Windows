@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/crash_reports.h"
 #include "core/sandbox.h"
 #include "core/shortcuts.h"
+#include "extera/media_viewer_settings.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/dropdown_menu.h"
@@ -673,6 +674,12 @@ OverlayWidget::OverlayWidget()
 	updateSpeedBoost();
 	return isSpeedBoostShown();
 }) {
+	Extera::RefreshMediaViewerSettings();
+	Extera::MediaViewerBackgroundOpacityChanges(
+	) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
 	_layerBg->setStyleOverrides(&st::groupCallBox, &st::groupCallLayerBox);
 	_layerBg->setHideByBackgroundClick(true);
 
@@ -4288,6 +4295,19 @@ int OverlayWidget::width() const {
 
 int OverlayWidget::height() const {
 	return _widget->height();
+}
+
+QColor OverlayWidget::backgroundColor() const {
+	const auto &styleColor = _fullScreenVideo
+		? st::mediaviewVideoBg
+		: st::mediaviewBg;
+	if (_fullscreen || _fullScreenVideo) {
+		return styleColor->c;
+	}
+	const auto opacity = Extera::MediaViewerBackgroundOpacity();
+	auto result = styleColor->c;
+	result.setAlpha(qRound(255. * opacity / 100.));
+	return result;
 }
 
 void OverlayWidget::update() {

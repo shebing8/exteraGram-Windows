@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/update_checker.h"
 #include "data/data_auto_download.h"
 #include "data/data_session.h"
+#include "extera/media_viewer_settings.h"
 #include "extera/network_boost.h"
 #include "export/export_manager.h"
 #include "info/downloads/info_downloads_widget.h"
@@ -63,6 +64,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/labels.h"
+#include "ui/widgets/continuous_sliders.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_controller.h"
@@ -413,6 +415,61 @@ void BuildNetworkBoostSection(SectionBuilder &builder) {
 	}
 
 	builder.addDividerText(tr::lng_settings_network_boost_about());
+}
+
+void BuildMediaViewerAppearanceSection(SectionBuilder &builder) {
+	Extera::RefreshMediaViewerSettings();
+
+	builder.addDivider();
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"advanced/media_viewer_background"_q,
+		.title = tr::lng_settings_media_viewer_background(),
+		.keywords = {
+			u"media"_q,
+			u"viewer"_q,
+			u"photo"_q,
+			u"video"_q,
+			u"background"_q,
+			u"opacity"_q,
+			u"transparent"_q,
+		},
+	});
+
+	builder.add([](const WidgetContext &ctx) {
+		auto sliderWithLabel = MakeSliderWithLabel(
+			ctx.container,
+			st::settingsScale,
+			st::settingsScaleLabel,
+			st::normalFont->spacew * 2,
+			st::settingsScaleLabel.style.font->width("100%"),
+			true);
+		const auto slider = sliderWithLabel.slider;
+		const auto label = sliderWithLabel.label;
+		const auto update = [=](int opacity) {
+			label->setText(QString::number(opacity) + '%');
+		};
+
+		slider->setAccessibleName(
+			tr::lng_settings_media_viewer_background(tr::now));
+		slider->setPseudoDiscrete(
+			101,
+			[](int index) { return index; },
+			Extera::MediaViewerBackgroundOpacity(),
+			[=](int opacity) {
+				update(opacity);
+				Extera::SetMediaViewerBackgroundOpacity(opacity);
+			});
+		update(Extera::MediaViewerBackgroundOpacity());
+
+		return SectionBuilder::WidgetToAdd{
+			.widget = std::move(sliderWithLabel.widget),
+			.margin = st::settingsBigScalePadding,
+		};
+	});
+
+	builder.addDividerText(
+		tr::lng_settings_media_viewer_background_about());
 }
 
 void BuildWindowTitleSection(SectionBuilder &builder) {
@@ -1433,6 +1490,7 @@ const auto kMeta = BuildHelper({
 	}
 	BuildDataStorageSection(builder);
 	BuildNetworkBoostSection(builder);
+	BuildMediaViewerAppearanceSection(builder);
 	BuildAutoDownloadSection(builder);
 	BuildWindowTitleSection(builder);
 #if !defined Q_OS_WIN && !defined Q_OS_MAC

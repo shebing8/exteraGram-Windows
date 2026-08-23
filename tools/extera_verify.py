@@ -124,10 +124,39 @@ def verify_sources(root: Path) -> list[str]:
         source / "settings" / "sections" / "settings_advanced.cpp",
         [
             "BuildNetworkBoostSection",
+            "BuildMediaViewerAppearanceSection",
             "SetUltraDownloadSpeedBoostEnabled",
             "SetUploadSpeedBoostEnabled",
             "SetVideoSeekCacheEnabled",
             "SetVisibleContentExportEnabled",
+            "SetMediaViewerBackgroundOpacity",
+            "setPseudoDiscrete(\n\t\t\t101",
+        ],
+        failures,
+    )
+    require_text(
+        source / "extera" / "media_viewer_settings.h",
+        [
+            "kDefaultMediaViewerBackgroundOpacity = 92",
+            "MediaViewerBackgroundOpacityChanges",
+        ],
+        failures,
+    )
+    require_text(
+        source / "extera" / "media_viewer_settings.cpp",
+        [
+            '"extera_media_viewer_background_opacity"',
+            "std::clamp(opacity, 0, 100)",
+            "writePref<int>",
+        ],
+        failures,
+    )
+    require_text(
+        source / "core" / "core_settings.cpp",
+        [
+            "Settings::readPrefImpl<int>",
+            "Settings::writePrefImpl<int>",
+            "QByteArray::number(value)",
         ],
         failures,
     )
@@ -137,6 +166,7 @@ def verify_sources(root: Path) -> list[str]:
             "Cache the full video while playing",
             "Opened videos download continuously to the media cache",
             "Save and copy visible content",
+            "0% is fully transparent; fullscreen stays opaque",
         ],
         failures,
     )
@@ -170,9 +200,22 @@ def verify_sources(root: Path) -> list[str]:
         [
             "if (Extera::VisibleContentExportEnabled())",
             "!HistoryView::CanExportVisibleContent(_message)",
+            "Extera::MediaViewerBackgroundOpacityChanges(",
+            "_fullscreen || _fullScreenVideo",
+            "result.setAlpha",
         ],
         failures,
     )
+    for renderer in (
+        "media_view_overlay_raster.cpp",
+        "media_view_overlay_opengl.cpp",
+        "media_view_overlay_rhi.cpp",
+    ):
+        require_text(
+            source / "media" / "view" / renderer,
+            ["_owner->backgroundColor()"],
+            failures,
+        )
     require_text(
         root / "tools" / "extera_build_debug.ps1",
         [

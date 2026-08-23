@@ -214,6 +214,7 @@ private:
 	[[nodiscard]] not_null<QWindow*> window() const;
 	[[nodiscard]] int width() const;
 	[[nodiscard]] int height() const;
+	[[nodiscard]] QColor backgroundColor() const;
 	void update();
 	void update(const QRegion &region);
 

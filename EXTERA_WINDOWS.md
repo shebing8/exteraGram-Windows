@@ -18,8 +18,14 @@ Open `Settings > Advanced > Network acceleration`.
 - Save and copy visible content restores native save, download, image-copy, and
   text-copy actions for media and messages already delivered to this account.
 
-The defaults enable all five options. Changes are stored in Telegram Desktop's
-generic preferences and do not require recompilation.
+Open `Settings > Advanced > Windowed media background` for the continuous
+0-100% photo and video viewer background slider. Zero is fully transparent;
+native-window fullscreen and video fullscreen retain their original opaque
+backgrounds. The default 92% matches Telegram Desktop's existing `#EB` alpha.
+
+The defaults enable all five network/export options. The viewer opacity and
+switch changes are stored in Telegram Desktop's generic preferences, apply at
+runtime, and do not require recompilation.
 
 Visible-content export covers photos, files, GIFs, videos, voice messages,
 round videos, and stories currently available to the signed-in account. It
@@ -70,9 +76,9 @@ python tools/extera_verify.py --json
 
 The verifier checks that the production source is wired to runtime profiles,
 that upload boost uses 512 KB parts plus the 8-session/16 MB request window,
-that persistent continuous caching remains connected, and that a simulated
-768 MB long video is cached completely while staying within the two-slice
-memory and 32-request bounds.
+that persistent continuous caching and the windowed-viewer opacity preference
+remain connected, and that a simulated 768 MB long video is cached completely
+while staying within the two-slice memory and 32-request bounds.
 
 ## Full build
 
