@@ -92,6 +92,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_file_click_handler.h"
 #include "data/data_message_reactions.h"
 #include "data/data_peer_values.h"
+#include "extera/network_boost.h"
 #include "styles/style_chat.h"
 #include "styles/style_window.h" // columnMaximalWidthLeft
 
@@ -1813,13 +1814,13 @@ bool ListWidget::hasCopyRestrictionForSelected() const {
 		return true;
 	}
 	if (_selected.empty()) {
-		if (_selectedTextItem && _selectedTextItem->forbidsForward()) {
+		if (_selectedTextItem && hasCopyRestriction(_selectedTextItem)) {
 			return true;
 		}
 	}
 	for (const auto &[itemId, selection] : _selected) {
 		if (const auto item = session().data().message(itemId)) {
-			if (item->forbidsForward()) {
+			if (hasCopyRestriction(item)) {
 				return true;
 			}
 		}
@@ -5946,6 +5947,15 @@ void ConfirmSendNowSelectedItems(not_null<ListWidget*> widget) {
 CopyRestrictionType CopyRestrictionTypeFor(
 		not_null<PeerData*> peer,
 		HistoryItem *item) {
+	if (Extera::VisibleContentExportEnabled()) {
+		return CanExportVisibleContent(item)
+			? CopyRestrictionType::None
+			: peer->isUser()
+			? CopyRestrictionType::User
+			: peer->isBroadcast()
+			? CopyRestrictionType::Channel
+			: CopyRestrictionType::Group;
+	}
 	return (peer->allowsForwarding() && (!item || !item->forbidsForward()))
 		? CopyRestrictionType::None
 		: peer->isUser()

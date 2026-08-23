@@ -15,9 +15,18 @@ Open `Settings > Advanced > Network acceleration`.
   a 25 ms refill cadence.
 - Cache video around the playback position continuously downloads an opened
   video into Telegram Desktop's persistent big-file cache until it is complete.
+- Save and copy visible content restores native save, download, image-copy, and
+  text-copy actions for media and messages already delivered to this account.
 
-The defaults enable all four options. Changes are stored in Telegram Desktop's
+The defaults enable all five options. Changes are stored in Telegram Desktop's
 generic preferences and do not require recompilation.
+
+Visible-content export covers photos, files, GIFs, videos, voice messages,
+round videos, and stories currently available to the signed-in account. It
+uses Telegram Desktop's native MTProto downloader and therefore also benefits
+from the selected acceleration profile. Ephemeral and TTL media remain
+protected. Content that the server no longer supplies cannot be reconstructed
+by the client.
 
 ## Transfer profiles
 

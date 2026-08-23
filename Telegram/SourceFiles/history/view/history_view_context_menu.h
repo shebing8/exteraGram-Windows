@@ -169,5 +169,6 @@ void AddEphemeralAboutAction(
 [[nodiscard]] TextWithEntities TransribedText(not_null<HistoryItem*> item);
 
 [[nodiscard]] bool ItemHasTtl(HistoryItem *item);
+[[nodiscard]] bool CanExportVisibleContent(HistoryItem *item);
 
 } // namespace HistoryView

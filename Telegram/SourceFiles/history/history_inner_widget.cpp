@@ -118,6 +118,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum_topic.h"
 #include "data/data_photo_media.h"
 #include "data/data_peer_values.h"
+#include "extera/network_boost.h"
 #include "data/data_chat.h"
 #include "data/data_user.h"
 #include "data/data_message_reaction_id.h"
@@ -3885,6 +3886,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 }
 
 bool HistoryInner::hasCopyRestriction(HistoryItem *item) const {
+	if (Extera::VisibleContentExportEnabled()) {
+		return !HistoryView::CanExportVisibleContent(item);
+	}
 	return !_peer->allowsForwarding() || (item && item->forbidsForward());
 }
 
@@ -3922,13 +3926,13 @@ bool HistoryInner::hasCopyRestrictionForSelected() const {
 		return true;
 	}
 	for (const auto &item : _selected) {
-		if (item && item->forbidsForward()) {
+		if (item && hasCopyRestriction(item)) {
 			return true;
 		}
 	}
 	return hasSelectedText()
 		&& _selectedTextItem
-		&& _selectedTextItem->forbidsForward();
+		&& hasCopyRestriction(_selectedTextItem);
 }
 
 bool HistoryInner::showCopyRestrictionForSelected() {

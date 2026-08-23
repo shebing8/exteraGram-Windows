@@ -69,10 +69,12 @@ void RefreshNetworkBoostSettings();
 [[nodiscard]] DownloadProfile CurrentDownloadProfile();
 [[nodiscard]] bool UploadSpeedBoostEnabled();
 [[nodiscard]] bool VideoSeekCacheEnabled();
+[[nodiscard]] bool VisibleContentExportEnabled();
 
 void SetDownloadSpeedBoostEnabled(bool enabled);
 void SetUltraDownloadSpeedBoostEnabled(bool enabled);
 void SetUploadSpeedBoostEnabled(bool enabled);
 void SetVideoSeekCacheEnabled(bool enabled);
+void SetVisibleContentExportEnabled(bool enabled);
 
 } // namespace Extera

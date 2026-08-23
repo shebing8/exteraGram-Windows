@@ -872,7 +872,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_download_ultra" = "Extreme download acceleration";
 "lng_settings_upload_boost" = "Upload acceleration";
 "lng_settings_video_seek_cache" = "Cache the full video while playing";
-"lng_settings_network_boost_about" = "Extreme mode keeps up to 16 MB of download requests in flight. Opened videos download continuously to the media cache, while a newly selected progress-bar position stays first in the queue.";
+"lng_settings_visible_content_export" = "Save and copy visible content";
+"lng_settings_network_boost_about" = "Extreme mode keeps up to 16 MB of download requests in flight. Opened videos download continuously to the media cache, while a newly selected progress-bar position stays first in the queue. Visible content export restores save and copy actions for media already available to this account.";
 "lng_settings_information" = "Edit profile";
 "lng_settings_my_account" = "My Account";
 "lng_settings_security" = "Security";

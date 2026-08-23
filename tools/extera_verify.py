@@ -55,6 +55,7 @@ def verify_sources(root: Path) -> list[str]:
             "maxSessions = 8",
             "streamingPreloadParts = videoSeekCache ? 64 : 8",
             "downloaderRequests = videoSeekCache ? 32 : 4",
+            "VisibleContentExportEnabled",
         ],
         failures,
     )
@@ -126,6 +127,7 @@ def verify_sources(root: Path) -> list[str]:
             "SetUltraDownloadSpeedBoostEnabled",
             "SetUploadSpeedBoostEnabled",
             "SetVideoSeekCacheEnabled",
+            "SetVisibleContentExportEnabled",
         ],
         failures,
     )
@@ -134,6 +136,40 @@ def verify_sources(root: Path) -> list[str]:
         [
             "Cache the full video while playing",
             "Opened videos download continuously to the media cache",
+            "Save and copy visible content",
+        ],
+        failures,
+    )
+    require_text(
+        source / "history" / "view" / "history_view_context_menu.cpp",
+        [
+            "CanExportVisibleContent",
+            "!item->isEphemeral() && !ItemHasTtl(item)",
+            "Extera::VisibleContentExportEnabled()",
+        ],
+        failures,
+    )
+    require_text(
+        source / "history" / "view" / "history_view_list_widget.cpp",
+        [
+            "CanExportVisibleContent(item)",
+            "hasCopyRestriction(_selectedTextItem)",
+        ],
+        failures,
+    )
+    require_text(
+        source / "history" / "history_inner_widget.cpp",
+        [
+            "!HistoryView::CanExportVisibleContent(item)",
+            "hasCopyRestriction(_selectedTextItem)",
+        ],
+        failures,
+    )
+    require_text(
+        source / "media" / "view" / "media_view_overlay_widget.cpp",
+        [
+            "if (Extera::VisibleContentExportEnabled())",
+            "!HistoryView::CanExportVisibleContent(_message)",
         ],
         failures,
     )

@@ -89,6 +89,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reactions.h"
 #include "data/data_user.h"
 #include "data/stickers/data_custom_emoji.h"
+#include "extera/network_boost.h"
 #include "chat_helpers/message_field.h" // FactcheckFieldIniter.
 #include "core/file_utilities.h"
 #include "core/click_handler_types.h"
@@ -2634,6 +2635,9 @@ void AddSelectRestrictionAction(
 		not_null<HistoryItem*> item,
 		bool addIcon) {
 	const auto peer = item->history()->peer;
+	if (CanExportVisibleContent(item)) {
+		return;
+	}
 	if ((peer->allowsForwarding() && !item->forbidsForward())
 		|| item->isSponsored()) {
 		return;
@@ -2742,6 +2746,11 @@ bool ItemHasTtl(HistoryItem *item) {
 	return (item && item->media())
 		? (item->media()->ttlSeconds() > 0)
 		: false;
+}
+
+bool CanExportVisibleContent(HistoryItem *item) {
+	return Extera::VisibleContentExportEnabled()
+		&& (!item || (!item->isEphemeral() && !ItemHasTtl(item)));
 }
 
 } // namespace HistoryView

@@ -390,6 +390,28 @@ void BuildNetworkBoostSection(SectionBuilder &builder) {
 		}, video->lifetime());
 	}
 
+	const auto visibleContent = builder.addButton({
+		.id = u"advanced/visible_content_export"_q,
+		.title = tr::lng_settings_visible_content_export(),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(Extera::VisibleContentExportEnabled()),
+		.keywords = {
+			u"save"_q,
+			u"copy"_q,
+			u"download"_q,
+			u"media"_q,
+			u"story"_q,
+		},
+	});
+	if (visibleContent) {
+		visibleContent->toggledValue(
+		) | rpl::filter([](bool enabled) {
+			return enabled != Extera::VisibleContentExportEnabled();
+		}) | rpl::on_next([](bool enabled) {
+			Extera::SetVisibleContentExportEnabled(enabled);
+		}, visibleContent->lifetime());
+	}
+
 	builder.addDividerText(tr::lng_settings_network_boost_about());
 }
 
