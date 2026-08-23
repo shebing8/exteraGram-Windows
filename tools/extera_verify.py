@@ -181,10 +181,61 @@ def verify_sources(root: Path) -> list[str]:
             "Reader layout changed",
             "lang_instance.cpp.obj",
             "Language keys changed",
+            "Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64",
+            "EXTERA_PYTHON_EXE",
             "if not \"%errorlevel%\"==\"0\" exit /b 1",
         ],
         failures,
     )
+    require_text(
+        root / "build-windows.ps1",
+        [
+            "ExteraGram Windows one-stop Debug build",
+            "Git.Git",
+            "Python.Python.3.10",
+            "Kitware.CMake",
+            "Ninja-build.Ninja",
+            "https://aka.ms/vs/18/stable/vs_buildtools.exe",
+            "submodule update --init --recursive",
+            "-AsSecureString",
+            "-SkipConfigure",
+        ],
+        failures,
+    )
+    require_text(
+        root / "README.md",
+        [
+            "# ExteraGram Windows",
+            "## 一条龙本地编译",
+            ".\\build-windows.ps1",
+            "## 使用 GitHub Actions 编译",
+            "## 能力边界",
+        ],
+        failures,
+    )
+    workflow_dir = root / ".github" / "workflows"
+    workflows = sorted(path.name for path in workflow_dir.glob("*.yml"))
+    if workflows != ["build-extera-windows.yml"]:
+        failures.append(f"unexpected GitHub workflows: {workflows!r}")
+    require_text(
+        workflow_dir / "build-extera-windows.yml",
+        [
+            "workflow_dispatch:",
+            "Windows x64 Debug",
+            "TDESKTOP_API_ID",
+            "TDESKTOP_API_HASH",
+            ".\\build-windows.ps1 -SkipToolInstall",
+            "ExteraGram-Windows-Debug",
+        ],
+        failures,
+    )
+    portable_build_text = "\n".join(
+        (root / path).read_text(encoding="utf-8")
+        for path in ["build-windows.ps1", "tools/extera_build_debug.ps1"]
+    )
+    for forbidden in [r"D:\VS2026BuildTools", r"C:\Users\33176"]:
+        if forbidden in portable_build_text:
+            failures.append(f"portable build scripts contain {forbidden!r}")
     return failures
 
 

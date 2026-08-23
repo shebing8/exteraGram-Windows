@@ -78,21 +78,29 @@ memory and 32-request bounds.
 
 A native `Telegram.exe` still requires the official Telegram Desktop Windows
 toolchain, third-party libraries, and personal Telegram `api_id` / `api_hash`.
-Perform a Debug build first. Do not use Release builds during feature tuning.
+Those large dependencies are downloaded on demand and are not committed to this
+repository.
 
-On the prepared development machine, configure and build Debug with:
+From a recursive Git clone, run the one-stop Debug builder:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools/extera_build_debug.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-windows.ps1
 ```
+
+It detects or installs the supported toolchain, initializes submodules, runs
+Telegram Desktop's official Windows dependency preparation, prompts for API
+credentials without storing them, configures the project, and builds the x64
+Debug executable.
 
 After the first build, source changes can be checked incrementally without
-reconfiguring or rebuilding unchanged libraries:
+preparing dependencies or reconfiguring unchanged libraries:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools/extera_build_debug.ps1 -SkipConfigure
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-windows.ps1 -Incremental
 ```
 
-The helper validates credentials from the local saved Telegram configuration
-HTML without printing their values. The generated build tree is under `out/`
-and is ignored by Git.
+The lower-level `tools/extera_build_debug.ps1` remains available for prepared
+machines and CI. It discovers Visual Studio and Python automatically and accepts
+credentials through parameters, environment variables, or a saved Telegram
+configuration HTML. The generated build tree is under `out/` and is ignored by
+Git.
