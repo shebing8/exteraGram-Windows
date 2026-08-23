@@ -79,6 +79,18 @@ if (-not $ConfigureOnly) {
             Write-Host "Reader layout changed; scheduling a focused rebuild of $([IO.Path]::GetFileName($allocation.Source))."
         }
     }
+
+    # The generated language key count is not tracked as a dependency of this
+    # translation unit. Rebuild just it when lang.strings changes so its vector
+    # sizes and generated key indexes cannot drift apart in Debug builds.
+    $langStrings = Get-Item -LiteralPath (Join-Path $telegramPath 'Resources\langs\lang.strings')
+    $langSource = Get-Item -LiteralPath (Join-Path $telegramPath 'SourceFiles\lang\lang_instance.cpp')
+    $langObjectPath = Join-Path $buildPath 'Telegram\CMakeFiles\Telegram.dir\Debug\SourceFiles\lang\lang_instance.cpp.obj'
+    if ((Test-Path -LiteralPath $langObjectPath -PathType Leaf) -and
+            ($langStrings.LastWriteTimeUtc -gt (Get-Item -LiteralPath $langObjectPath).LastWriteTimeUtc)) {
+        [IO.File]::SetLastWriteTimeUtc($langSource.FullName, [DateTime]::UtcNow)
+        Write-Host 'Language keys changed; scheduling a focused rebuild of lang_instance.cpp.'
+    }
 }
 
 $commands = @(

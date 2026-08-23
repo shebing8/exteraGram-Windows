@@ -179,6 +179,8 @@ def verify_sources(root: Path) -> list[str]:
             "data_streaming.cpp.obj",
             "media_streaming_document.cpp.obj",
             "Reader layout changed",
+            "lang_instance.cpp.obj",
+            "Language keys changed",
             "if not \"%errorlevel%\"==\"0\" exit /b 1",
         ],
         failures,
