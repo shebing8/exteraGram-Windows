@@ -1046,6 +1046,7 @@ void OverlayWidget::setupWindow() {
 
 	_window->setAttribute(Qt::WA_NoSystemBackground, true);
 	_window->setAttribute(Qt::WA_TranslucentBackground, true);
+	Platform::RemoveOverlayWindowBorder(_window);
 
 	_window->setMinimumSize(
 		{ st::mediaviewMinWidth, st::mediaviewMinHeight });
@@ -4305,6 +4306,9 @@ QColor OverlayWidget::backgroundColor() const {
 		return styleColor->c;
 	}
 	const auto opacity = Extera::MediaViewerBackgroundOpacity();
+	if (!opacity) {
+		return QColor(0, 0, 0, 0);
+	}
 	auto result = styleColor->c;
 	result.setAlpha(qRound(255. * opacity / 100.));
 	return result;

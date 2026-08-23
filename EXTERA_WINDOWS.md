@@ -22,6 +22,10 @@ Open `Settings > Advanced > Windowed media background` for the continuous
 0-100% photo and video viewer background slider. Zero is fully transparent;
 native-window fullscreen and video fullscreen retain their original opaque
 backgrounds. The default 92% matches Telegram Desktop's existing `#EB` alpha.
+The OpenGL clear color is alpha-premultiplied so 0% produces true transparent
+black instead of leaking the `#22` background RGB as a light gray veil.
+On Windows, the media viewer also disables the DWM border color so no one-pixel
+frame remains around a fully transparent viewer background.
 
 The defaults enable all five network/export options. The viewer opacity and
 switch changes are stored in Telegram Desktop's generic preferences, apply at

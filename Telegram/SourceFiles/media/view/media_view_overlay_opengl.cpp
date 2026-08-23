@@ -36,6 +36,17 @@ constexpr auto kGroupThumbsOffset = kCaptionOffset + 4;
 constexpr auto kControlsOffset = kGroupThumbsOffset + 4;
 constexpr auto kControlValues = 4 * 4 + 4 * 4; // over + icon
 
+[[nodiscard]] QColor PremultiplyForTranslucentSurface(QColor color) {
+	const auto alpha = color.alpha();
+	const auto premultiply = [=](int component) {
+		return (component * alpha + 127) / 255;
+	};
+	color.setRed(premultiply(color.red()));
+	color.setGreen(premultiply(color.green()));
+	color.setBlue(premultiply(color.blue()));
+	return color;
+}
+
 [[nodiscard]] ShaderPart FragmentApplyControlsFade() {
 	return {
 		.header = R"(
@@ -341,7 +352,8 @@ std::optional<QColor> OverlayWidget::RendererGL::clearColor() {
 	if (_owner->_hideWorkaround) {
 		return QColor(0, 0, 0, 0);
 	} else {
-		return _owner->backgroundColor();
+		return PremultiplyForTranslucentSurface(
+			_owner->backgroundColor());
 	}
 }
 

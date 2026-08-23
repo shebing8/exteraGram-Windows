@@ -67,6 +67,8 @@ public:
 	not_null<Ui::RpWindow*> window,
 	Fn<void(bool)> maximize);
 
+void RemoveOverlayWindowBorder(not_null<Ui::RpWindow*> window);
+
 class DefaultOverlayWidgetHelper final : public OverlayWidgetHelper {
 public:
 	DefaultOverlayWidgetHelper(

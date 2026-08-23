@@ -38,6 +38,11 @@ using namespace Media::View;
 
 } // namespace
 
+#ifndef Q_OS_WIN
+void RemoveOverlayWindowBorder(not_null<Ui::RpWindow*>) {
+}
+#endif // !Q_OS_WIN
+
 class DefaultOverlayWidgetHelper::Buttons final
 	: public Ui::Platform::AbstractTitleButtons {
 public:

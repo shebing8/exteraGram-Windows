@@ -217,6 +217,28 @@ def verify_sources(root: Path) -> list[str]:
             failures,
         )
     require_text(
+        source / "media" / "view" / "media_view_overlay_opengl.cpp",
+        [
+            "PremultiplyForTranslucentSurface",
+            "(component * alpha + 127) / 255",
+        ],
+        failures,
+    )
+    require_text(
+        source / "platform" / "win" / "overlay_widget_win.cpp",
+        [
+            "kDwmwaBorderColor = DWORD(34)",
+            "kDwmColorNone = COLORREF(0xFFFFFFFE)",
+            "DwmSetWindowAttribute",
+        ],
+        failures,
+    )
+    require_text(
+        source / "media" / "view" / "media_view_overlay_widget.cpp",
+        ["Platform::RemoveOverlayWindowBorder(_window)"],
+        failures,
+    )
+    require_text(
         root / "tools" / "extera_build_debug.ps1",
         [
             "data_streaming.cpp.obj",
